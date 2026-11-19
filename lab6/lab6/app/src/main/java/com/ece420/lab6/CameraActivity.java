@@ -33,6 +33,13 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
     private TextView textHelper;
     // Camera Variable
     private Camera camera;
+
+    private int DQUEUE_SIZE = 9;
+    private int[][] dqueue = new int[DQUEUE_SIZE][2]; // dqueue to hold past centers
+
+    private int direction = -1;  // variable to hold what direction is detected for te finger
+    private int change_count = 0; // variable to count how many new direction requests have come
+
     boolean previewing = false;
     private int width = 640;
     private int height = 480;
@@ -133,8 +140,21 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
 
         // Apply different processing methods
         if (MainActivity.appFlag == 1) {
-            byte[] histeqData = histEq(data, width, height);
-            retData = yuv2rgb(histeqData);
+//            byte[] histeqData = histEq(data, width, height);
+//            retData = yuv2rgb(histeqData);
+            int[] rgb_data = yuv2rgb(data);
+            int[] maskData = binaryMask(rgb_data, width, height);
+            int[] morphData = morph(maskData, width, height,  3);
+            // Find the center of mass of the tracker
+            int[] massCenter = center(morphData, width, height);
+
+            // Display coordinates
+            textHelper.post(() -> {
+                textHelper.setText("Center: (" + massCenter[0] + ", " + massCenter[1] + ")");
+            });
+
+            retData = morphData;
+
         } else if (MainActivity.appFlag == 2) {
 
             int[] sharpData = conv2(data, width, height, kernelS);
@@ -323,4 +343,208 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
         return convData;
     }
 
+    // Function for Binary masking for final project
+    public int[] binaryMask(int[] data, int width, int height) {
+        int num_pixels = width*height;
+        int[] mask = new int[data.length];
+
+        // Iterate through each pixel to make the mask
+        for (int i = 0; i < height; i++){
+            for (int j = 0; j < width; j++){
+                int index = i * width + j;
+
+                // Extract RGB values
+                int R = (data[index] >> 16) & 0xFF;
+                int G = (data[index] >> 8) & 0xFF;
+                int B = data[index] & 0xFF;
+
+                // Detect blue
+                if (B > 80 && B > R * 1.5 && B > G * 1.2) {
+                    mask[index] = data[index] | 0x00FFFFFF;
+                } else {
+                    mask[index] = data[index] & 0xFF000000;
+                }
+            }
+        }
+        return mask;
+    }
+
+
+    public int[] morph(int[] data, int width, int height, int scale){
+        int num_pixels = width * height;
+        int[] morphed_frame1 = new int[data.length];
+        int[] morphed_frame2 = new int[data.length];
+
+
+        // Erosion
+        for (int i = 0; i < height; i++){
+            for (int j = 0; j < width; j++){
+                int index = i*width+j;
+                int pixel = data[index];
+
+                //if not part of the mask, expand to neighboring pixels
+                if ((pixel & 0x00FFFFFF) != 0x00FFFFFF) {
+                    for (int x = 0; x < 2*scale; x++){
+                        for (int y = 0; y < 2*scale; y++){
+                            int iter_x = j - scale + x;
+                            int iter_y = i - scale + y;
+                            if (iter_x >= 0 && iter_y >= 0 && iter_x < width && iter_y < height){
+                                morphed_frame1[iter_y*width+iter_x] = data[iter_y*width+iter_x] & 0xFF000000;
+                            }
+                        }
+                    }
+                }
+                else{
+                    morphed_frame1[index] = pixel;
+                }
+            }
+        }
+
+        // Dilation (of 2x scale to account for closing dilation->erosion)
+        for (int i = 0; i < height; i++){
+            for (int j = 0; j < width; j++){
+                int index = i*width+j;
+                int pixel = morphed_frame1[index];
+
+                //if part of the mask, expand to neighboring pixels
+                if (pixel == 0xFFFFFFFF) {
+                    for (int x = 0; x < 4*scale; x++){
+                        for (int y = 0; y < 4*scale; y++){
+                            int iter_x = j - 2*scale + x;
+                            int iter_y = i - 2*scale + y;
+                            if (iter_x >= 0 && iter_y >= 0 && iter_x < width && iter_y < height){
+                                morphed_frame2[iter_y*width+iter_x] = morphed_frame1[iter_y*width+iter_x] | 0x00FFFFFF;
+                            }
+                        }
+                    }
+                }
+                else{
+                    morphed_frame2[index] = pixel;
+                }
+            }
+        }
+
+        // Erosion
+        for (int i = 0; i < height; i++){
+            for (int j = 0; j < width; j++){
+                int index = i*width+j;
+                int pixel = morphed_frame2[index];
+
+                //if not part of the mask, expand to neighboring pixels
+                if (pixel != 0xFFFFFFFF) {
+                    for (int x = 0; x < scale; x++){
+                        for (int y = 0; y < 2*scale; y++){
+                            int iter_x = j - scale + x;
+                            int iter_y = i - scale + y;
+                            if (iter_x >= 0 && iter_y >= 0 && iter_x < width && iter_y < height){
+                                morphed_frame1[iter_y*width+iter_x] = morphed_frame2[iter_y*width+iter_x] & 0xFF000000;
+                            }
+                        }
+                    }
+                }
+                else{
+                    morphed_frame1[index] = pixel;
+                }
+            }
+        }
+
+        return morphed_frame1;
+    }
+
+    // Function for returning the center of the detected mass
+    public int[] center(int[] data, int width, int height){
+        double sum_x = 0;
+        double sum_y = 0;
+        double mask_size = 0;
+
+        // Find everywhere the mask is not black
+        for (int i = 0; i < height; i++){
+            for (int j = 0; j < width; j++){
+                int pixel = data[i*width+j] & 0xFF;
+                if (pixel > (byte)100){
+                    sum_x += j;
+                    sum_y += i;
+                    mask_size += 1;
+                }
+            }
+        }
+
+        // Average the centers (indexes are weird to adjust for rotation of image)
+        int[] center = new int[2];
+        if (mask_size > 0){
+            center[1] = (int)(sum_x / mask_size);
+            center[0] = height -1 - (int)(sum_y / mask_size);
+        }
+        else{
+            center[1] = -1;
+            center[0] = -1;
+        }
+        return center;
+    }
+
+    // Function to initialize the size 9 double ended queue
+    public void dqueue_insert(int[] center){
+        // Shift everything in the queue over
+        for(int i = DQUEUE_SIZE-2; i >= 0; i++){
+            dqueue[i+1] = dqueue[i];
+        }
+
+        // Insert the new center at the head of the queue
+        dqueue[0] = center;
+    }
+
+    /* Function to detect the rotation of the finger
+    *  -1 = dqueue not full, need more time
+    *  0  = finger stationary
+    *  1  = clockwise
+    *  2  = counterclockwise
+    * */
+    public int detect_rotation(){
+
+        // Check if the dqueue has all valid data
+        for (int i = 0; i < DQUEUE_SIZE; i++){
+            if (dqueue[i][0] == -1){
+                return -1;
+            }
+        }
+
+        // Average in groups of 3 to find oldest position, middle oldest position, and newest position
+        double x_new = (double)(dqueue[0][0]+dqueue[1][0]+dqueue[2][0])/3;
+        double y_new = (double)(dqueue[0][1]+dqueue[1][1]+dqueue[2][1])/3;
+        double x_middle = (double)(dqueue[3][0]+dqueue[4][0]+dqueue[5][0])/3;
+        double y_middle = (double)(dqueue[3][1]+dqueue[4][1]+dqueue[5][1])/3;
+        double x_old = (double)(dqueue[6][0]+dqueue[7][0]+dqueue[8][0])/3;
+        double y_old = (double)(dqueue[6][1]+dqueue[7][1]+dqueue[8][1])/3;
+
+        // Calculate the magnitude difference between the oldest and newest average to determine if stationary
+        double separation = Math.sqrt((x_new-x_old)*(x_new-x_old) + (y_new-y_old)*(y_new-y_old));
+        if (separation < 80)
+            return 0;
+
+        // Calculate the slopes from the oldest point average to middle point average and oldest point average to newest point average
+        double old_to_mid_slope = 0;
+        double old_to_new_slope = 0;
+
+        if (x_new - x_middle != 0)   // Checking for slope of infinite
+            old_to_mid_slope = (y_new-y_middle) / (x_new - x_middle);
+        else
+            old_to_mid_slope = Double.MAX_VALUE;
+
+        if (x_new - x_old != 0)      // Checking for slope of infinite
+            old_to_new_slope = (y_new - y_old) / (x_new - x_old);
+        else
+            old_to_new_slope = Double.MAX_VALUE;
+
+
+        // Determine the rotation of the finger based off of slope
+        if (old_to_mid_slope - old_to_new_slope > 0.2){
+//            if (direction == 1 && change_count < 5)
+        }
+        else if (old_to_mid_slope - old_to_new_slope < -0.2){
+
+        }
+
+
+    return 0;
+    }
 }
