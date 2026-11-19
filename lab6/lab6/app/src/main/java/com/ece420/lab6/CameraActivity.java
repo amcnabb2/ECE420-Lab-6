@@ -31,6 +31,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
     private SurfaceView surfaceView2;
     private SurfaceHolder surfaceHolder2;
     private TextView textHelper;
+    private TextView rotationHelper;
     // Camera Variable
     private Camera camera;
 
@@ -64,12 +65,9 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
 
         // Modify UI Text
         textHelper = (TextView) findViewById(R.id.Helper);
+        rotationHelper = (TextView) findViewById(R.id.rotationHelper);
         if (MainActivity.appFlag == 1)
             textHelper.setText("Histogram Equalized Image");
-        else if (MainActivity.appFlag == 2)
-            textHelper.setText("Sharpened Image");
-        else if (MainActivity.appFlag == 3)
-            textHelper.setText("Edge Detected Image");
 
         // Setup Surface View handler
         surfaceView = (SurfaceView) findViewById(R.id.ViewOrigin);
@@ -159,9 +157,27 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
             });
 
             // Display rotation direction
-            textHelper.post(() -> {
-                textHelper.setText("Rotation Direction:" + direction);
-            });
+            if (direction == -1) {
+                rotationHelper.post(() -> {
+                    rotationHelper.setText("Rotation Direction: No Tracking");
+                });
+            }
+            else if (direction == 0) {
+                rotationHelper.post(() -> {
+                    rotationHelper.setText("Rotation Direction: Stationary");
+                });
+            }
+            else if (direction == 1) {
+                rotationHelper.post(() -> {
+                    rotationHelper.setText("Rotation Direction: Clockwise");
+                });
+            }
+            else if (direction == 2) {
+                rotationHelper.post(() -> {
+                    rotationHelper.setText("Rotation Direction: CounterClockwise");
+                });
+            }
+
 
             retData = morphData;
         }

@@ -48,26 +48,6 @@ public class MainActivity extends Activity{
             }
         });
 
-        // Setup Button for Sharpening
-        sharpButton = (Button) findViewById(R.id.sharpeButton);
-        sharpButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                appFlag = 2;
-                startActivity(new Intent(MainActivity.this, CameraActivity.class));
-            }
-        });
-
-        // Setup Button for Edge Detection
-        edgeButton = (Button) findViewById(R.id.edgeButton);
-        edgeButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                appFlag = 3;
-                startActivity(new Intent(MainActivity.this, CameraActivity.class));
-            }
-        });
-
     }
 
     @Override
