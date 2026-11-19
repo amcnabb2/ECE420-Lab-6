@@ -36,6 +36,12 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
 
     private int DQUEUE_SIZE = 9;
     private int[][] dqueue = new int[DQUEUE_SIZE][2]; // dqueue to hold past centers
+    {
+        for (int i = 0; i < DQUEUE_SIZE; i++) {
+            dqueue[i][0] = -1;
+            dqueue[i][1] = -1;
+        }
+    }
 
     private int direction = -1;  // variable to hold what direction is detected for te finger
     private int change_count = 0; // variable to count how many new direction requests have come
@@ -140,29 +146,24 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
 
         // Apply different processing methods
         if (MainActivity.appFlag == 1) {
-//            byte[] histeqData = histEq(data, width, height);
-//            retData = yuv2rgb(histeqData);
             int[] rgb_data = yuv2rgb(data);
             int[] maskData = binaryMask(rgb_data, width, height);
-            int[] morphData = morph(maskData, width, height,  3);
+            int[] morphData = morph(maskData, width, height, 3);
             // Find the center of mass of the tracker
             int[] massCenter = center(morphData, width, height);
+            detect_rotation();
 
-            // Display coordinates
+            // Display center coordinates
             textHelper.post(() -> {
                 textHelper.setText("Center: (" + massCenter[0] + ", " + massCenter[1] + ")");
             });
 
+            // Display rotation direction
+            textHelper.post(() -> {
+                textHelper.setText("Rotation Direction:" + direction);
+            });
+
             retData = morphData;
-
-        } else if (MainActivity.appFlag == 2) {
-
-            int[] sharpData = conv2(data, width, height, kernelS);
-            retData = merge(sharpData, sharpData);
-        } else if (MainActivity.appFlag == 3) {
-            int[] xData = conv2(data, width, height, kernelX);
-            int[] yData = conv2(data, width, height, kernelY);
-            retData = merge(xData, yData);
         }
 
         // Create ARGB Image, rotate and draw
@@ -206,143 +207,6 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
         return rgb;
     }
 
-    // Helper function to merge the results and convert GrayScale to RGB
-    public int[] merge(int[] xdata, int[] ydata) {
-        int size = height * width;
-        int[] mergeData = new int[size];
-        for (int i = 0; i < size; i++) {
-            int p = (int) Math.sqrt((xdata[i] * xdata[i] + ydata[i] * ydata[i]) / 2);
-            mergeData[i] = 0xff000000 | p << 16 | p << 8 | p;
-        }
-        return mergeData;
-    }
-
-    // Function for Histogram Equalization
-    public byte[] histEq(byte[] data, int width, int height) {
-        byte[] histeqData = new byte[data.length];
-        int size = height * width;
-
-        // Perform Histogram Equalization
-        // Note that you only need to manipulate data[0:size] that corresponds to
-        // luminance
-        // The rest data[size:data.length] is for colorness that we handle for you
-        // *********************** START YOUR CODE HERE **************************** //
-        // Initialize histogram and cdf (all brightness values will be in 0-255 since 8 bit values)
-        int[] histogram = new int[256];
-        int[] cdf = new int[256];
-
-        // Calculate the histogram by counting the number of occurrences of each value of each pixel
-        for (int i = 0; i < size; i++) {
-            int val = Byte.toUnsignedInt(data[i]);  // Extract the value of the pixel
-            histogram[val] += 1;  // use that value to index into the histogram and increment that index
-        }
-
-        // Calculate the cdf by taking the cumulative sum of the histogram at each index
-        int sum = 0;
-        for (int i = 0; i < 256; i++) {
-            sum += histogram[i];
-            cdf[i] = sum;
-        }
-
-        // Find the minimum value of the cdf (minimum will be the first cdf value > 0 since
-        // cdf is built cumulatively adding)
-        int cdf_min = 0;
-        for (int i = 0; i < 256; i++) {
-            if (histogram[i] > 0) {
-                cdf_min = cdf[i];
-                break;
-            }
-        }
-
-        // Calculate the normalization using the given equation on lab
-        for (int i = 0; i < 256; i++) {
-            histogram[i] = Math.round((float) (cdf[i] - cdf_min) / (width * height - 1) * (256 - 1));
-        }
-        // Apply the histogram to get the Histeq image
-        for (int i = 0; i < size; i++) {
-            histeqData[i] = (byte) histogram[Byte.toUnsignedInt(data[i])];
-        }
-
-        // *********************** End YOUR CODE HERE **************************** //
-        // We copy the colorness part for you, do not modify if you want rgb images
-        for (int i = size; i < data.length; i++) {
-            histeqData[i] = data[i];
-        }
-        return histeqData;
-    }
-
-
-    public int[] conv2(byte[] data, int width, int height, double kernel[][]) {
-    // Single Channel 2D convolution
-
-        // 0 is black and 255 is white.
-        int size = height * width;
-        int[] convData = new int[size];
-
-        // Perform single channel 2D Convolution
-        // Note that you only need to manipulate data[0:size] that corresponds to
-        // luminance
-        // The rest data[size:data.length] is ignored since we only want grayscale
-        // output
-        // *********************** START YOUR CODE HERE **************************** //
-
-        // Detect the type of kernel to determine whether we need to clamp the output.
-        // Determined by the idea that weights of Edge-Detection kernels sum to 0
-        //  while Sharpening Filter kernel weights sum to 1.
-        // If edge kernel detected, we don't want to clamp the negative outputs since it loses information
-        double kernel_sum = 0;
-        for (int i = 0; i < 3; i++){
-            for (int j = 0; j < 3; j++){
-                kernel_sum += kernel[i][j];
-            }
-        }
-        int minclamp = 0;
-        if(kernel_sum == 0) {
-            minclamp = -255;
-        }
-
-        // Perform convolution (the order of multiplying effectively flips the kernel in both axes)
-        for (int i = 1; i < height - 1; i++) {
-            for (int j = 1; j < width - 1; j++) {
-                double top_left = Byte.toUnsignedInt(data[(i - 1) * width + j - 1]) * kernel[2][2];
-                double top_middle = Byte.toUnsignedInt(data[(i - 1) * width + j]) * kernel[2][1];
-                double top_right = Byte.toUnsignedInt(data[(i - 1) * width + j + 1]) * kernel[2][0];
-                double middle_left = Byte.toUnsignedInt(data[i * width + j - 1]) * kernel[1][2];
-                double middle_middle = Byte.toUnsignedInt(data[i * width + j]) * kernel[1][1];
-                double middle_right = Byte.toUnsignedInt(data[i * width + j + 1]) * kernel[1][0];
-                double bottom_left = Byte.toUnsignedInt(data[(i + 1) * width + j - 1]) * kernel[0][2];
-                double bottom_middle = Byte.toUnsignedInt(data[(i + 1) * width + j]) * kernel[0][1];
-                double bottom_right = Byte.toUnsignedInt(data[(i + 1) * width + j + 1]) * kernel[0][0];
-
-                // Sum up all the individual kernel multiplications to get the single pixel value
-                double sum = top_left + top_middle + top_right +
-                        middle_left + middle_middle + middle_right +
-                        bottom_left + bottom_middle + bottom_right;
-
-                // Need to cast to integer since the calculations are doubles
-                // Some information is lost but the value is close enough to be perceived
-                int out = (int) sum;
-
-                // Clamp data to 8 bit limits if no negatives in kernel to prep for merge
-                // If there are negatives, we don't want to clamp the negatives since that loses information
-                if (out < minclamp) {
-                    out = minclamp;
-                }
-
-                // Clamp the values over 255 to avoid overflow no matter what
-                if (out > 255) {
-                    out = 255;
-                }
-
-                // Insert the pixel into the convolved image
-                convData[i * width + j] = out;
-            }
-        }
-
-        // *********************** End YOUR CODE HERE **************************** //
-        return convData;
-    }
-
     // Function for Binary masking for final project
     public int[] binaryMask(int[] data, int width, int height) {
         int num_pixels = width*height;
@@ -358,7 +222,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
                 int G = (data[index] >> 8) & 0xFF;
                 int B = data[index] & 0xFF;
 
-                // Detect blue
+                // Detect blue and make white pixel
                 if (B > 80 && B > R * 1.5 && B > G * 1.2) {
                     mask[index] = data[index] | 0x00FFFFFF;
                 } else {
@@ -394,7 +258,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
                         }
                     }
                 }
-                else{
+                else{  // Needed to construct the frame copy
                     morphed_frame1[index] = pixel;
                 }
             }
@@ -418,7 +282,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
                         }
                     }
                 }
-                else{
+                else{    // Needed to construct the frame copy
                     morphed_frame2[index] = pixel;
                 }
             }
@@ -442,7 +306,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
                         }
                     }
                 }
-                else{
+                else{    // Needed to construct the frame copy
                     morphed_frame1[index] = pixel;
                 }
             }
@@ -457,7 +321,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
         double sum_y = 0;
         double mask_size = 0;
 
-        // Find everywhere the mask is not black
+        // Find everywhere the mask is not black and take cumulative sum of x and y values
         for (int i = 0; i < height; i++){
             for (int j = 0; j < width; j++){
                 int pixel = data[i*width+j] & 0xFF;
@@ -479,13 +343,14 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
             center[1] = -1;
             center[0] = -1;
         }
+        dqueue_insert(center);   // Insert the newfound center into the dqueue
         return center;
     }
 
-    // Function to initialize the size 9 double ended queue
+    // Function to insert a center into the dqueue
     public void dqueue_insert(int[] center){
         // Shift everything in the queue over
-        for(int i = DQUEUE_SIZE-2; i >= 0; i++){
+        for(int i = DQUEUE_SIZE-2; i >= 0; i--){
             dqueue[i+1] = dqueue[i];
         }
 
@@ -499,12 +364,13 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
     *  1  = clockwise
     *  2  = counterclockwise
     * */
-    public int detect_rotation(){
+    public void detect_rotation(){
 
         // Check if the dqueue has all valid data
         for (int i = 0; i < DQUEUE_SIZE; i++){
             if (dqueue[i][0] == -1){
-                return -1;
+                direction = -1;
+                return;
             }
         }
 
@@ -518,8 +384,10 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
 
         // Calculate the magnitude difference between the oldest and newest average to determine if stationary
         double separation = Math.sqrt((x_new-x_old)*(x_new-x_old) + (y_new-y_old)*(y_new-y_old));
-        if (separation < 80)
-            return 0;
+        if (separation < 80){
+            direction = 0;
+            return;
+        }
 
         // Calculate the slopes from the oldest point average to middle point average and oldest point average to newest point average
         double old_to_mid_slope = 0;
@@ -538,13 +406,24 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
 
         // Determine the rotation of the finger based off of slope
         if (old_to_mid_slope - old_to_new_slope > 0.2){
-//            if (direction == 1 && change_count < 5)
+            if (direction == 2 && change_count < 5)
+                change_count += 1;
+            else if (direction == 1)
+                change_count = 0;
+            else{
+                change_count = 0;
+                direction = 2;
+            }
         }
         else if (old_to_mid_slope - old_to_new_slope < -0.2){
-
+            if (direction == 1 && change_count < 5)
+                change_count += 1;
+            else if (direction == 2)
+                change_count = 0;
+            else{
+                change_count = 0;
+                direction = 1;
+            }
         }
-
-
-    return 0;
     }
 }
