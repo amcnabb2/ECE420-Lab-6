@@ -44,7 +44,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    private int direction = -1;  // variable to hold what direction is detected for te finger
+    private int direction = -1;  // variable to hold what direction is detected for the finger (-1=no tracking, 0=still, 1=CW, 2=CCW)
     private int change_count = 0; // variable to count how many new direction requests have come
 
     boolean previewing = false;
@@ -239,7 +239,7 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
                 int B = data[index] & 0xFF;
 
                 // Detect blue and make white pixel
-                if (B > 80 && B > R * 1.5 && B > G * 1.2) {
+                if (B > 60 && B > R * 1.5 && B > G * 1.2) {
                     mask[index] = data[index] | 0x00FFFFFF;
                 } else {
                     mask[index] = data[index] & 0xFF000000;
@@ -400,45 +400,39 @@ public class CameraActivity extends Activity implements SurfaceHolder.Callback {
 
         // Calculate the magnitude difference between the oldest and newest average to determine if stationary
         double separation = Math.sqrt((x_new-x_old)*(x_new-x_old) + (y_new-y_old)*(y_new-y_old));
-        if (separation < 80){
+        if (separation < 30){
             direction = 0;
             return;
         }
 
-        // Calculate the slopes from the oldest point average to middle point average and oldest point average to newest point average
-        double old_to_mid_slope = 0;
-        double old_to_new_slope = 0;
+        // Calculate needed values for the cross product
+        double ax = x_middle - x_old;
+        double ay = y_middle - y_old;
+        double bx = x_new - x_middle;
+        double by = y_new - y_middle;
 
-        if (x_new - x_middle != 0)   // Checking for slope of infinite
-            old_to_mid_slope = (y_new-y_middle) / (x_new - x_middle);
-        else
-            old_to_mid_slope = Double.MAX_VALUE;
-
-        if (x_new - x_old != 0)      // Checking for slope of infinite
-            old_to_new_slope = (y_new - y_old) / (x_new - x_old);
-        else
-            old_to_new_slope = Double.MAX_VALUE;
-
+        // Cross product = ax*by-ay*bx : positive = CCW, negative = CW
+        double cross_product = ax*by-ay*bx;
 
         // Determine the rotation of the finger based off of slope
-        if (old_to_mid_slope - old_to_new_slope > 0.2){
-            if (direction == 2 && change_count < 5)
+        if (cross_product <= 0){ // detected CW
+            if (direction == 2 && change_count < 5) // currently displaying CCW
                 change_count += 1;
-            else if (direction == 1)
+            else if (direction == 1) // Currently displaying CW
                 change_count = 0;
             else{
                 change_count = 0;
-                direction = 2;
+                direction = 1; // Switch from CCW to CW
             }
         }
-        else if (old_to_mid_slope - old_to_new_slope < -0.2){
-            if (direction == 1 && change_count < 5)
+        else if (cross_product > 0){ // detected CCW
+            if (direction == 1 && change_count < 5) // currently displaying CW
                 change_count += 1;
-            else if (direction == 2)
+            else if (direction == 2) // currently displaying CCW
                 change_count = 0;
             else{
                 change_count = 0;
-                direction = 1;
+                direction = 2;  // switch from CW to CCW
             }
         }
     }
